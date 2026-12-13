@@ -1,0 +1,35 @@
+name: ga-solver
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "live = the real question; test = practice chart, nothing is submitted to the exam"
+        type: choice
+        options: [test, live]
+        default: test
+permissions:
+  contents: write
+concurrency:
+  group: ga-solver        # never two solvers at once
+  cancel-in-progress: false
+jobs:
+  solve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q playwright httpx && playwright install --with-deps chromium > /dev/null
+      - run: python ga/solver.py "$MODE"
+        env:
+          MODE: ${{ inputs.mode }}
+          PUSH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GA_LOGIN: ${{ secrets.GA_LOGIN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          ALERT_BOT_TOKEN: ${{ secrets.ALERT_BOT_TOKEN }}
+          ALERT_CHAT_ID: ${{ secrets.ALERT_CHAT_ID }}
