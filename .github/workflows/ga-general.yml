@@ -1,0 +1,45 @@
+name: ga-general
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "live = the real question; test = practice chart, nothing is submitted to the exam"
+        type: choice
+        options: [test, live]
+        default: test
+      ga:
+        description: page name, e.g. tds-2026-09-ga6
+        type: string
+        default: tds-2026-09-ga6
+      qid:
+        description: question id
+        type: string
+        default: q-mystery-server
+permissions:
+  contents: write
+concurrency:
+  group: ga-general-${{ inputs.qid }}
+  cancel-in-progress: false
+jobs:
+  solve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q playwright httpx && playwright install --with-deps chromium > /dev/null
+      - run: python ga/general.py "$MODE" "$GA" "$QID"
+        env:
+          MODE: ${{ inputs.mode }}
+          GA: ${{ inputs.ga }}
+          QID: ${{ inputs.qid }}
+          PUSH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GA_LOGIN: ${{ secrets.GA_LOGIN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          ALERT_BOT_TOKEN: ${{ secrets.ALERT_BOT_TOKEN }}
+          ALERT_CHAT_ID: ${{ secrets.ALERT_CHAT_ID }}
