@@ -20,7 +20,8 @@ You have not seen this question before: call read_question first, read it carefu
 - run_shell and run_python work in /work inside a Linux container with internet. Install what you need. Other files: open_link, download_link.
 - The student's email is in the container as $STUDENT_EMAIL if the question needs it. Write {{EMAIL}} in an answer to insert it. Never publish it.
 - If the question needs a public GitHub repo or file, use publish_files: it makes one commit and returns permalinks.
-- Enter the answer with fill_answer, then check_answer. Checks may be limited (read_question shows this): be sure before checking.
+- Enter the answer with fill_answer, then check_answer. Checks may be limited (read_question shows this): be sure before checking:
+  only enter a value that a tool actually showed you, after confirming it a second way.
   If it is wrong, find the cause and correct it. Never guess repeatedly. A correct answer is saved for you.
 - Some questions save through their own button (e.g. "Submit and grade"): use click_in_question for those.
 - Do NOT answer opinions, personal choices, guesses, peer reviews, declarations or anything needing the student in person,
@@ -38,7 +39,7 @@ TOOLS = [
     S.fn("look_link", "Screenshot of the tab opened by open_link."),
     S.fn("download_link", "Save link number N as /work/<filename>.", t(number="integer", filename="string")),
     S.fn("run_shell", "Run bash in the container (cwd /work).", t(cmd="string")),
-    S.fn("run_python", "Run Python 3 in the container (cwd /work).", t(code="string")),
+    S.fn("run_python", "Run a Python 3 script in the container (cwd /work). Only printed output is returned, so print() every result. Nothing is kept between calls except files.", t(code="string")),
     S.fn("publish_files", "Publish files from /work in one public commit. paths are relative to /work.",
          {"paths": {"type": "array", "items": {"type": "string"}}}),
     S.fn("fill_answer", "Put a value in the answer field (index 0 unless there are several fields).", t(value="string", index="integer"), ["value"]),
@@ -195,7 +196,8 @@ class Task:
         if name == "run_shell":
             return await asyncio.to_thread(sandbox, ["bash", "-c", a["cmd"]])
         if name == "run_python":
-            return await asyncio.to_thread(sandbox, ["python", "-"], a["code"])
+            out = await asyncio.to_thread(sandbox, ["python", "-"], a["code"])
+            return out + ("\nNOTE: nothing was printed. Use print() to see results." if out.startswith("exit=0\nSTDOUT:\n\nSTDERR") else "")
         if name == "publish_files":
             return await self.publish(a["paths"])
         if name == "fill_answer":
