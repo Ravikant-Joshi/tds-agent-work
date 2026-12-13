@@ -263,7 +263,8 @@ async def run():
             for b in job.refs:
                 await h.delete(f"https://api.github.com/repos/{REPO}/git/refs/heads/{b}")
     log(f"finished: {job.submits} submissions, best mark {job.score}")
-    await alert(f"finished. {job.submits} submission(s), best mark {job.score}. Last feedback: {job.feedback or 'none'}")
+    await alert(f"finished. {job.submits} submission(s), best mark {job.score}. Last feedback: {job.feedback or 'none'}"
+                + (" When convenient, open GA6, click Reload on your latest save, then Save, so the total shows both marks." if job.score > 0 else ""))
     return job.score >= 1
 
 
