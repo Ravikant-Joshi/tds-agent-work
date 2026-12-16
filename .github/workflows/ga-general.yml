@@ -18,7 +18,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: ga-general-${{ inputs.qid }}
+  group: ga-general        # one at a time, so each run sees the AI Pipe spend of the one before (parallel runs once spent $0.63)
   cancel-in-progress: false
 jobs:
   solve:
