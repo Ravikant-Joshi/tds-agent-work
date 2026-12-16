@@ -1,0 +1,15 @@
+// Iterated through all date buttons D01-D12, loaded the exact dollar value image from each tooltip, rendered them enlarged on the page, and extracted the exact 5-digit numbers for each date label.
+const values = {
+  "D01": 38155,
+  "D02": 20338,
+  "D03": 64576,
+  "D04": 85639,
+  "D05": 54340,
+  "D06": 23709,
+  "D07": 83326,
+  "D08": 37730,
+  "D09": 49675,
+  "D10": 20383,
+  "D11": 25552,
+  "D12": 24977
+};
