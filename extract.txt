@@ -1,0 +1,14 @@
+1. Inspected the page HTML/module script via browser JS evaluation:
+   - Assignment ID read from `<code>` element: 8828c875c578caaafd390559.
+   - Located the embedded dataset `const {type,points}={...}` in the `<script type="module">` tag containing 12 points (D01 through D12).
+   - Clicking each date button (or hovering/clicking points on the canvas) updates `#tooltip` with `<label> · USD` and a data-URI PNG image (`p.image`) displaying the exact whole-dollar integer revenue.
+2. Extracted and rendered all 12 tooltip PNG images alongside their date labels using JS:
+   ```js
+   const s = document.querySelector('script[type="module"]').textContent;
+   const match = s.match(/const \{type,points\}=(\{.*?\});/);
+   const data = JSON.parse(match[1]);
+   // Rendered each p.label and p.image into a grid on the page and captured screenshot to read all digits accurately.
+   ```
+3. Verified all 12 exact integer values from the rendered tooltip digit images and confirmed consistency with the chart y-axis and bucket values:
+   D01: 38155, D02: 20338, D03: 64576, D04: 85639, D05: 54340, D06: 23709,
+   D07: 83326, D08: 37730, D09: 49675, D10: 20383, D11: 25552, D12: 24977.
