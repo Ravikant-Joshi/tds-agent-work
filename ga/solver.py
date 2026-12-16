@@ -14,7 +14,30 @@ REPO = os.environ["GH_REPO"]
 LLM_URL = (os.environ.get("LLM_BASE_URL") or "https://aipipe.org/openai/v1").rstrip("/")
 MODEL = os.environ.get("LLM_MODEL") or "gpt-4.1"
 MAX_STEPS, MAX_SUBMITS = 40, 5
-SECRETS = [os.environ[k] for k in ("PUSH_TOKEN", "LLM_API_KEY", "ALERT_BOT_TOKEN", "GA_LOGIN") if os.environ.get(k)]
+SECRETS = [os.environ[k] for k in ("PUSH_TOKEN", "LLM_API_KEY", "GEMINI_API_KEY", "ALERT_BOT_TOKEN", "GA_LOGIN") if os.environ.get(k)]
+
+# Free fallback: Gemini, used when AI Pipe is low on budget or keeps failing. Models are tried in order (each has its own daily limit).
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+GEMINI_MODELS = [m.strip() for m in (os.environ.get("GEMINI_MODELS") or "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash").split(",") if m.strip()]
+AIPIPE_MIN_USD = 0.30      # below this, start on Gemini straight away
+
+
+def providers():
+    """(name, url, key, model) in the order to try them."""
+    pipe = [("AI Pipe", LLM_URL, os.environ.get("LLM_API_KEY", ""), MODEL)] if os.environ.get("LLM_API_KEY") else []
+    gem = [("Gemini", GEMINI_URL, os.environ["GEMINI_API_KEY"], m) for m in GEMINI_MODELS] if os.environ.get("GEMINI_API_KEY") else []
+    return pipe, gem
+
+
+async def aipipe_left():
+    if "aipipe.org" not in LLM_URL or not os.environ.get("LLM_API_KEY"):
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=20) as h:
+            u = (await h.get("https://aipipe.org/usage", headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"]})).json()
+        return float(u["limit"]) - float(u["cost"])
+    except Exception:
+        return None
 
 
 def add_secret(v):
@@ -165,20 +188,43 @@ class Job:
         return "unknown tool"
 
     async def llm_loop(self, first):
-        msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": first}]
-        async with httpx.AsyncClient(timeout=120, headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"]}) as h:
-            errors = 0
+        pipe, gem = providers()
+        left = await aipipe_left()
+        low = os.environ.get("FORCE_GEMINI") == "1" or (left is not None and left < AIPIPE_MIN_USD)
+        order = gem + pipe if low and gem else pipe + gem
+        if not order:
+            raise RuntimeError("no LLM key is set")
+        log(f"AI Pipe left: {'unknown' if left is None else f'${left:.2f}'}; starting with {order[0][0]}")
+
+        def fresh():
+            note = (f"\n\nNote: this restarts with another AI model. {self.submits} submission(s) so far, best mark {self.score}."
+                    f" Last feedback: {self.feedback or 'none'}") if self.submits else ""
+            return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": first + note}]
+
+        msgs, p, errors = fresh(), 0, 0
+        async with httpx.AsyncClient(timeout=120) as h:
             for step in range(MAX_STEPS):
+                name, url, key, model = order[p]
                 try:
-                    r = await h.post(LLM_URL + "/chat/completions", json={"model": MODEL, "messages": msgs, "tools": TOOLS})
+                    r = await h.post(url + "/chat/completions", headers={"Authorization": "Bearer " + key},
+                                     json={"model": model, "messages": msgs, "tools": TOOLS},
+                                     timeout=60 if p + 1 < len(order) else 120)
                     r.raise_for_status()
                     m = r.json()["choices"][0]["message"]
+                    errors = 0
                 except Exception as e:
                     errors += 1
                     code = getattr(getattr(e, "response", None), "status_code", "")
-                    log(f"LLM error {type(e).__name__} {code}")
-                    if errors >= 6:
-                        raise RuntimeError(f"the LLM API keeps failing ({type(e).__name__} {code})") from None
+                    log(f"LLM error {name} {type(e).__name__} {code}")
+                    if p + 1 < len(order) or errors >= 3:      # the window is short: move to the next model at once; retry only the last one
+                        p += 1
+                        if p >= len(order):
+                            raise RuntimeError(f"every AI model failed (last: {name} {type(e).__name__} {code})") from None
+                        log(f"switching to {order[p][0]} {order[p][3] if order[p][0] == 'Gemini' else ''}".rstrip())
+                        if order[p][0] != name or code == 400:
+                            msgs = fresh()       # message formats differ between providers: start the conversation again
+                        errors = 0
+                        continue
                     await asyncio.sleep(5 * errors); continue
                 msgs.append({k: v for k, v in m.items() if k in ("role", "content", "tool_calls") and v is not None})
                 if not m.get("tool_calls"):
