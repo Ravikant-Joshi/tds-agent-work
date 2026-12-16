@@ -29,6 +29,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GA_LOGIN: ${{ secrets.GA_LOGIN }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
           LLM_MODEL: ${{ vars.LLM_MODEL }}
           ALERT_BOT_TOKEN: ${{ secrets.ALERT_BOT_TOKEN }}
