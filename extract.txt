@@ -1,0 +1,6 @@
+1. Used chart_requests to identify relevant script: chart data is set in a JS variable 'points' inside a module script. 
+2. Inspected the points array: [{label:D01, bucket:8}, {label:D02, bucket:4}, ... ]
+3. Used chart_js to extract this exact array, mapping each date code to its bucket (which is clearly the revenue, consistent with axis units, data type, and tooltip text guidance).
+4. Assignment ID from visible text at the top: 8828c875c578caaafd390559
+5. No evidence of scaling, rounding, or data obfuscation.
+6. Returned this as the required mapping.
