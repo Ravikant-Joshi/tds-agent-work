@@ -1,0 +1,12 @@
+1. Used chart_requests to retrieve inline JS definition containing: points array for each date label (D01-D12) and each 'bucket' value.
+2. Parsed the visible JS to extract: [{label: ..., bucket: ...}, ...].
+3. Confirmed that 'bucket' is in thousands (k), matching y-axis grid seen in look_chart and matching count of dates.
+4. Produced mapping: revenue = 1000 * bucket per label.
+
+Script fragment:
+let s=[...document.scripts].find(x=>x.textContent.includes('type')&&x.textContent.includes('points'));
+let o=s.textContent.match(/\{"type":"line","points":\[([^\]]+)\]/);
+let arr=JSON.parse('[ '+o[1]+' ]');
+arr.map(x=>x.bucket); // gives [8,4,13,17,11,5,17,8,10,4,5,5]
+
+Mapped to D01...D12 order, multiplied by 1000 each.
