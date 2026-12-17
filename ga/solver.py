@@ -103,6 +103,7 @@ TOOLS = [
 class Job:
     def __init__(self):
         self.responses, self.submits, self.score, self.feedback, self.refs = [], 0, 0, "", []
+        self.kind, self.saved, self.rejects = "", False, 0
 
     async def open_chart(self, browser, url):
         # separate context without the GA login: the signed link is enough
@@ -149,15 +150,26 @@ class Job:
         await self.page.evaluate("id => { document.getElementById(id).textContent = '' }", f"{QID}-feedback")
         await box.locator(f"input#{QID}").fill(link)
         await box.get_by_role("button", name="Submit and grade").click()
-        for _ in range(60):
+        for _ in range(90):
             await self.page.wait_for_timeout(1000)
             t = (await fb.inner_text()).strip()
             if t:
                 break
         else:
-            t = "no feedback after 60 s"
+            t = "no feedback after 90 s"
+        # GA6 replies in one of three ways: graded ("11/12 exact values. Best mark: ..."), saved but not graded yet
+        # ("Report saved. ..."), or an error from the server (nothing recorded).
+        g = re.search(r"(\d+)/(\d+) exact values", t)
         m = re.search(r"Best mark:\s*([\d.]+\d|\d)", t)
-        self.score = max(self.score, float(m[1]) if m else 0)
+        if g:
+            kind = f"graded {g[1]}/{g[2]}"
+            self.score = max(self.score, float(m[1]) if m else 0)
+        elif t.startswith("Report saved"):
+            kind = "saved, waiting for review" if "review" in t else "saved, waiting for grading"
+            self.saved = True
+        else:
+            kind = "rejected by the server"
+        self.kind = kind
         self.feedback = t
         return t
 
@@ -182,8 +194,21 @@ class Job:
             link = await self.publish(a["assignment"].strip(), dict(sorted(v.items())), a["extract_txt"])
             self.submits += 1
             t = await self.submit(link)
-            log(f"submission {self.submits}: {len(v)} dates, best mark {self.score}")
+            # the public log gets the kind of reply; the server's error text only when it was an error (it holds no values)
+            log(f"submission {self.submits}: {len(v)} dates, {self.kind}, best mark {self.score}"
+                + (f" ({clip(redact(t), 160)})" if self.kind.startswith("rejected") else ""))
             gap = "" if nums == list(range(nums[0], nums[-1] + 1)) else " Note: the date codes have gaps."
+            if self.kind.startswith("saved"):
+                return (f"Feedback: {t}\nThe report was SAVED and will be graded later. This says nothing about whether the values are "
+                        "right or wrong. Do not change any value and do not submit again. Stop now.")
+            if self.kind.startswith("rejected"):
+                self.rejects += 1
+                if self.rejects >= 2:
+                    return (f"Feedback: {t}\nThe server rejected the submission again before grading. This is a server problem, "
+                            "not a sign that the values are wrong. Stop now; do not change the values.")
+                await asyncio.sleep(20)
+                return (f"Feedback: {t}\nThe server rejected the submission BEFORE grading it, so nothing was checked. This says "
+                        "nothing about the values. Submit the SAME values once more now (same assignment, same values).")
             return f"Feedback: {t}{gap}"
         return "unknown tool"
 
@@ -198,7 +223,8 @@ class Job:
 
         def fresh():
             note = (f"\n\nNote: this restarts with another AI model. {self.submits} submission(s) so far, best mark {self.score}."
-                    f" Last feedback: {self.feedback or 'none'}") if self.submits else ""
+                    f" Last feedback ({self.kind}): {self.feedback or 'none'}"
+                    + (" A rejection by the server says nothing about the values: resubmit the same values." if self.kind.startswith('rejected') else "")) if self.submits else ""
             return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": first + note}]
 
         msgs, p, errors = fresh(), 0, 0
@@ -242,7 +268,7 @@ class Job:
                     log(f"step {step + 1}: {name}")
                     msgs.append({"role": "tool", "tool_call_id": tc["id"], "content": clip(redact(out))})
                 msgs += extra
-                if self.score >= 1:
+                if self.score >= 1 or self.saved or self.rejects >= 2:
                     return
 
 
@@ -309,7 +335,7 @@ async def run():
             for b in job.refs:
                 await h.delete(f"https://api.github.com/repos/{REPO}/git/refs/heads/{b}")
     log(f"finished: {job.submits} submissions, best mark {job.score}")
-    await alert(f"finished. {job.submits} submission(s), best mark {job.score}. Last feedback: {job.feedback or 'none'}"
+    await alert(f"finished. {job.submits} submission(s), best mark {job.score}. Last reply ({job.kind or 'none'}): {job.feedback or 'none'}"
                 + (" When convenient, open GA6, click Reload on your latest save, then Save, so the total shows both marks." if job.score > 0 else ""))
     return job.score >= 1
 
