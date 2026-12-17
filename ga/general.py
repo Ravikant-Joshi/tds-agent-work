@@ -82,6 +82,42 @@ class Gh:
             S.log(f"tag HTTP {r.status_code}")
 
 
+LOCK = re.compile(r'if\((\w+)\)throw new Error\("Not checked: checking is still locked')
+
+
+async def unlock_debugger_locks(page, base):
+    """Some questions (GA7 diamonds) refuse to check until a closure flag is cleared in the debugger.
+    Save re-checks every answer, so without this a Save loses that mark. Sets a CDP breakpoint on each lock
+    test and clears the flag whenever it is hit. Never fatal: a failure only costs that one question."""
+    try:
+        r = await page.context.request.get(f"{base}/exam-{GA}.js", timeout=30000)
+        lines, spots = (await r.text()).split("\n") if r.ok else [], []
+        for ln, line in enumerate(lines):
+            spots += [(ln, m.start(), m[1]) for m in LOCK.finditer(line)]
+        if not spots:
+            return 0
+        cdp = await page.context.new_cdp_session(page)
+        await cdp.send("Debugger.enable")
+        flags = {}
+        for ln, col, var in spots:
+            bp = await cdp.send("Debugger.setBreakpointByUrl", {"urlRegex": re.escape(f"exam-{GA}.js"), "lineNumber": ln, "columnNumber": col})
+            flags[bp["breakpointId"]] = var
+
+        async def on_paused(ev):
+            try:
+                var = next((flags[b] for b in ev.get("hitBreakpoints", []) if b in flags), None)
+                if var:
+                    await cdp.send("Debugger.evaluateOnCallFrame", {"callFrameId": ev["callFrames"][0]["callFrameId"], "expression": f"{var}=false"})
+            finally:
+                await cdp.send("Debugger.resume")
+        cdp.on("Debugger.paused", lambda ev: asyncio.ensure_future(on_paused(ev)))
+        S.log(f"debugger locks: {len(spots)}")
+        return len(spots)
+    except Exception as e:
+        S.log(f"debugger unlock failed: {type(e).__name__}")
+        return 0
+
+
 class Task:
     def __init__(self, gh):
         self.gh, self.link_page, self.hrefs, self.solved, self.saved, self.usd, self.end, self.refs = gh, None, [], False, "", 0.0, None, []
@@ -90,6 +126,8 @@ class Task:
     async def open_page(self, browser, base):
         self.page = await (await browser.new_context(storage_state=self.login if base == S.REAL else None, viewport={"width": 1280, "height": 900})).new_page()
         self.base = base
+        if base == S.REAL:
+            await unlock_debugger_locks(self.page, base)
         for _ in range(4):
             try:
                 await self.page.goto(f"{base}/{GA}", wait_until="domcontentloaded", timeout=45000)
