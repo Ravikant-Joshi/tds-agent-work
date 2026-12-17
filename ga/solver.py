@@ -14,7 +14,7 @@ REPO = os.environ["GH_REPO"]
 LLM_URL = (os.environ.get("LLM_BASE_URL") or "https://aipipe.org/openai/v1").rstrip("/")
 MODEL = os.environ.get("LLM_MODEL") or "gpt-4.1"
 MAX_STEPS, MAX_SUBMITS = 40, 5
-SECRETS = [os.environ[k] for k in ("PUSH_TOKEN", "LLM_API_KEY", "GEMINI_API_KEY", "ALERT_BOT_TOKEN", "GA_LOGIN") if os.environ.get(k)]
+SECRETS = [os.environ[k] for k in ("PUSH_TOKEN", "LLM_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ALERT_BOT_TOKEN", "GA_LOGIN") if os.environ.get(k)]
 
 # Free fallback: Gemini, used when AI Pipe is low on budget or keeps failing. Models are tried in order (each has its own daily limit).
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -23,10 +23,11 @@ AIPIPE_MIN_USD = 0.30      # below this, start on Gemini straight away
 
 
 def providers():
-    """(name, url, key, model) in the order to try them."""
+    """(name, url, key, model) in the order to try them. A paid OpenAI key, when set, always goes first."""
+    oa = [("OpenAI", "https://api.openai.com/v1", os.environ["OPENAI_API_KEY"], os.environ.get("OPENAI_MODEL") or "gpt-4.1")] if os.environ.get("OPENAI_API_KEY") else []
     pipe = [("AI Pipe", LLM_URL, os.environ.get("LLM_API_KEY", ""), MODEL)] if os.environ.get("LLM_API_KEY") else []
     gem = [("Gemini", GEMINI_URL, os.environ["GEMINI_API_KEY"], m) for m in GEMINI_MODELS] if os.environ.get("GEMINI_API_KEY") else []
-    return pipe, gem
+    return oa, pipe, gem
 
 
 async def aipipe_left():
@@ -213,10 +214,10 @@ class Job:
         return "unknown tool"
 
     async def llm_loop(self, first):
-        pipe, gem = providers()
+        oa, pipe, gem = providers()
         left = await aipipe_left()
         low = os.environ.get("FORCE_GEMINI") == "1" or (left is not None and left < AIPIPE_MIN_USD)
-        order = gem + pipe if low and gem else pipe + gem
+        order = oa + (gem + pipe if low and gem else pipe + gem)
         if not order:
             raise RuntimeError("no LLM key is set")
         log(f"AI Pipe left: {'unknown' if left is None else f'${left:.2f}'}; starting with {order[0][0]}")
