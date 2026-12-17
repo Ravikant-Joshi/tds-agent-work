@@ -13,6 +13,10 @@ GA, QID = sys.argv[2], sys.argv[3]
 WORK = Path(os.environ.get("GA_WORK", "/tmp/ga_general")); WORK.mkdir(parents=True, exist_ok=True)
 MAX_STEPS, MAX_USD, KEEP_USD, MAX_RUNS = 45, 0.25, 0.50, 3      # KEEP_USD stays on AI Pipe for the chart question
 CLOSED = re.compile(r"currently available|not (yet |currently )?open|not yet available|no \w+ (is )?(currently )?available|window (is )?closed", re.I)
+# a paid OpenAI key, when set, replaces AI Pipe (same gpt-4.1 model and prices)
+LLM_KEY = os.environ.get("OPENAI_API_KEY") or os.environ["LLM_API_KEY"]
+LLM_URL = "https://api.openai.com/v1" if os.environ.get("OPENAI_API_KEY") else S.LLM_URL
+LLM_MODEL = (os.environ.get("OPENAI_MODEL") or "gpt-4.1") if os.environ.get("OPENAI_API_KEY") else S.MODEL
 TAG = f"ga-{'test-' if S.MODE == 'test' else ''}{GA[-3:]}-{QID}"
 
 SYSTEM = """You solve ONE new question on a graded course page for a student who is asleep. The course allows AI agents to do this.
@@ -242,12 +246,12 @@ class Task:
     async def solve(self):
         msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": f"New question {QID} on {GA}. Solve it now."}]
         errors = 0
-        async with httpx.AsyncClient(timeout=150, headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"]}) as h:
+        async with httpx.AsyncClient(timeout=150, headers={"Authorization": "Bearer " + LLM_KEY}) as h:
             for step in range(MAX_STEPS):
                 if self.usd > MAX_USD:
                     self.end = ("failed", f"stopped after using ${self.usd:.2f} of AI budget"); return
                 try:
-                    r = await h.post(S.LLM_URL + "/chat/completions", json={"model": S.MODEL, "messages": msgs, "tools": TOOLS}); r.raise_for_status()
+                    r = await h.post(LLM_URL + "/chat/completions", json={"model": LLM_MODEL, "messages": msgs, "tools": TOOLS}); r.raise_for_status()
                     j = r.json(); m = j["choices"][0]["message"]
                     u = j.get("usage") or {}; cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
                     self.usd += ((u.get("prompt_tokens", 0) - cached) * 2 + cached * .5 + u.get("completion_tokens", 0) * 8) / 1e6     # gpt-4.1 prices
@@ -301,8 +305,10 @@ async def run():
         status = " ".join(await task.box.locator("[role=status]:visible").all_inner_texts())
         if CLOSED.search(status):
             return S.log("question is not open yet; will look again later")      # costs no AI budget
-        async with httpx.AsyncClient(timeout=30) as h:
-            u = (await h.get("https://aipipe.org/usage", headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"]})).json()
+        u = {"limit": 1, "cost": 0}      # a paid OpenAI key needs no AI Pipe reserve check
+        if not os.environ.get("OPENAI_API_KEY"):
+            async with httpx.AsyncClient(timeout=30) as h:
+                u = (await h.get("https://aipipe.org/usage", headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"]})).json()
         if u["limit"] - u["cost"] < KEEP_USD:
             await gh.tag(f"{TAG}-done")
             return await alert_user(f"not attempted: only ${u['limit'] - u['cost']:.2f} of AI Pipe is left, which is kept for the chart question. Please do this one with Claude.")
